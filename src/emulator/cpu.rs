@@ -1,42 +1,36 @@
-// CPU - Memory Map & CPU Registers
-/* Memory map - arr of 1-byte cells (u8)  */
-// 16-bit memory addressing
-// 2048 bytes of ram for the cpu
-// Program Counter - 16 bit
-// Stack pointer - 8 bit
-// Accumulator - 8 bit
-// index reg - 8 bit
-// Ram will be 0x0000 - 0x2000
-// Special space will be 0x4020 - 0x6000 - it will be ignored
-// 0x6000-0x8000 - Ram space on cartridge if present - ignored
-// 0x8000-0xFFFF - mapped to program ROM (PRG ROM) on a cartridge
-// Memory access was slow: //
-// Accessing only registers - 2 CPU Cycles
-// Accessing first 255 bytes of ram: 3 CPU Cycles
-// Accessing Memory space after the first 255: 4-7 CPU Cycles
-
-/* NES CPU has 6 registers */
-// Program Counter (PC) - holds addr for next instruction
-// Stack Pointer (Mem Space [0x0100-0x1FF]) - used for stack
-// Stack pointer holds address at top of that space
-// When a byte is pushed to stack, SP decrements
-// When a byte is retrieved, SP increments
-// Accumulator (A) - stores results of math, logic & memory acces ops
-// used as an input param for some operations
-// Index Register X (X) - used as an offset in specific mem addrressing modes
-// can be used for auxiliary storage needs (holding temp vals, as a counter, etc)
-// Index Register Y (Y) - Same as register X
-// Processor status (P) - 8-bit register represents 7 status flags
-// that can be (un)set depending on the result of last executed instruction
-// e.g., Z flag is set (1) if result of an operation is 0, and unset otherwise.
-// (XOR op - flag = (result ^ mask(should be 1)))
-
 // NOTE Status -
 // N(egative) - 7 | O(V)erflow - 6 | - | B(reak) - 4 | D(ecimal Mode) - 3 | I(nterrupt Disable) - 2 | Z(ero flag) - 1 | C(arry) flag - 0
 
 const MEMORY_SIZE: usize = 2048; // bytes of memory
 #[allow(unused)]
 const PROGRAM_STARTING_ADDR: usize = 0;
+
+#[allow(dead_code)]
+pub enum AddressMode {
+    /** Treats given value as a literal. */
+    Immediate,
+    /** An 8 bit address. Can thus only refer to addresses [0, 255]. */
+    ZeroPage,
+    /** Adds Register X to given Zero Page address. */
+    ZeroPageX,
+    /** Adds Register Y to given Zero Page address. */
+    ZeroPageY,
+    /** Jumps ahead by an offset from the following instruction. */
+    Relative,
+    /** Directly given a 16 bit address. */
+    Absolute,
+    /** Adds Register X to given 16 bit address. */
+    AbsoluteX,
+    /** Adds Register Y to the given 16 bit address. */
+    AbsoluteY,
+    /** The given 16 bit address points to the desired 16 bit address. */
+    Indirect,
+    /** Adds Register X to the given Zero Page addr, then uses the result as a pointer to the LSB of a 16 bit address. */
+    IndexedIndirect,
+    /** Finds the desired 16 bit address via the given Zero Page addr. Adds Register Y to that address.
+     */
+    IndirectIndexed,
+}
 
 #[allow(dead_code)]
 pub struct Cpu {
@@ -181,6 +175,101 @@ impl Cpu {
 
         self.pc += 1;
     }
+
+    fn get_address(&mut self, mode: &AddressMode) -> u16 {
+        match mode {
+            // treat pc as literal
+            AddressMode::Immediate => self.pc,
+            // 8 bit address from only first 256 bytes (page) of memory
+            AddressMode::ZeroPage => self.memory[self.pc as usize] as u16,
+            // Zero Page addr + Register X value. wrapping add to ensure
+            // boundary is maintainted.
+            AddressMode::ZeroPageX => {
+                let zero_page_addr = self.memory[self.pc as usize];
+                zero_page_addr.wrapping_add(self.regi_x) as u16
+            }
+            // Zero Page addr + Register Y value. wrapping add to ensure
+            // boundary is maintainted.
+            AddressMode::ZeroPageY => {
+                let zero_page_addr = self.memory[self.pc as usize];
+                zero_page_addr.wrapping_add(self.regi_y) as u16
+            }
+            // Jump by the amount of offset (as a signed int) from
+            // the following instruction.
+            AddressMode::Relative => {
+                let offset = (self.memory[self.pc as usize + 1]) as i8;
+                (self.pc + 2).wrapping_add_signed(offset as i16)
+            }
+            // Full 16-bit address. Must be manually concatenated - stored
+            // in Little Endian.
+            AddressMode::Absolute => {
+                let low_byte = self.memory[self.pc as usize] as u16;
+                let high_byte = self.memory[(self.pc + 1) as usize] as u16;
+
+                (high_byte << 8) | low_byte
+            }
+            // 16-bit absolute address plus Register X. Wrapping add
+            // is performed to maintain bounds.
+            AddressMode::AbsoluteX => {
+                let low_byte = self.memory[self.pc as usize];
+                let high_byte = self.memory[(self.pc + 1) as usize];
+
+                let absolute_addr = ((high_byte << 8) | low_byte) as u16;
+
+                absolute_addr.wrapping_add(self.regi_x as u16)
+            }
+            // 16-bit absolute address plus Register Y. Wrapping add
+            // is performed to maintain bounds.
+            AddressMode::AbsoluteY => {
+                let low_byte = self.memory[self.pc as usize];
+                let high_byte = self.memory[(self.pc + 1) as usize];
+
+                let absolute_addr = ((high_byte << 8) | low_byte) as u16;
+
+                absolute_addr.wrapping_add(self.regi_y as u16)
+            }
+            // 16-bit addr points to the actual desired address. Construct
+            // initial address and then put together desired address.
+            AddressMode::Indirect => {
+                let target_addr_low = self.memory[self.pc as usize] as u16;
+                let target_addr_high = self.memory[(self.pc + 1) as usize] as u16;
+
+                let target_addr = ((target_addr_high << 8) | target_addr_low) as usize;
+
+                let actual_addr_low = self.memory[target_addr] as u16;
+                let actual_addr_high = self.memory[target_addr + 1] as u16;
+
+                (actual_addr_high << 8) | actual_addr_low
+            }
+            // Obtain zero page address and add Register X value to it.
+            // Result points to actual 16 bit instruction.
+            AddressMode::IndexedIndirect => {
+                let zero_page_addr = self.memory[self.pc as usize];
+                let ptr = zero_page_addr.wrapping_add(self.regi_x) as usize;
+
+                // Need a wrapping add on the pointer to
+                // ensure addr stays on page 0
+                let actual_addr_low = self.memory[ptr] as u16;
+                let actual_addr_high = self.memory[ptr.wrapping_add(1)] as u16;
+
+                (actual_addr_high << 8) | actual_addr_low
+            }
+            //  Obtain zero page address. It points to actual 16 bit instruction.
+            //  Add Register Y to final 16 bit address.
+            //  Maintain bounds w/ wrapping add.
+            AddressMode::IndirectIndexed => {
+                let zero_page_addr = self.memory[self.pc as usize] as usize;
+
+                // Need a wrapping add on the pointer to
+                // ensure addr stays on page 0
+                let low = self.memory[zero_page_addr] as u16;
+                let high = self.memory[zero_page_addr.wrapping_add(1)] as u16;
+
+                let res_addr = (high << 8) | low;
+                res_addr.wrapping_add(self.regi_y as u16)
+            }
+        }
+    }
 }
 
 // Loading program into memory is dumb because
@@ -274,3 +363,7 @@ mod test {
         }
     }
 }
+
+// Pass in addressing mode
+// function itself will fetch data based on mode
+// e.g. adc(mode::immediate) => val = match mode { im = fetch_val_immediate }
