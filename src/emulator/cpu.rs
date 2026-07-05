@@ -1,36 +1,23 @@
-// NOTE Status -
-// N(egative) - 7 | O(V)erflow - 6 | - | B(reak) - 4 | D(ecimal Mode) - 3 | I(nterrupt Disable) - 2 | Z(ero flag) - 1 | C(arry) flag - 0
+use core::panic;
 
+use crate::emulator::opcodes::{AddressMode, Instruction, OPCODES, OpCode};
+
+/// # Status Register (P) https://www.nesdev.org/wiki/Status_flags
+///
+///  7 6 5 4 3 2 1 0
+///  N V _ B D I Z C
+///  | |   | | | | +--- Carry Flag
+///  | |   | | | +----- Zero Flag
+///  | |   | | +------- Interrupt Disable
+///  | |   | +--------- Decimal Mode (not used on NES)
+///  | |   +----------- Break Command
+///  | +--------------- Overflow Flag
+///  +----------------- Negative Flag
+///
+///
 const MEMORY_SIZE: usize = 2048; // bytes of memory
 #[allow(unused)]
 const PROGRAM_STARTING_ADDR: usize = 0;
-
-#[allow(dead_code)]
-pub enum AddressMode {
-    /** Treats given value as a literal. */
-    Immediate,
-    /** An 8 bit address. Can thus only refer to addresses [0, 255]. */
-    ZeroPage,
-    /** Adds Register X to given Zero Page address. */
-    ZeroPageX,
-    /** Adds Register Y to given Zero Page address. */
-    ZeroPageY,
-    /** Jumps ahead by an offset from the following instruction. */
-    Relative,
-    /** Directly given a 16 bit address. */
-    Absolute,
-    /** Adds Register X to given 16 bit address. */
-    AbsoluteX,
-    /** Adds Register Y to the given 16 bit address. */
-    AbsoluteY,
-    /** The given 16 bit address points to the desired 16 bit address. */
-    Indirect,
-    /** Adds Register X to the given Zero Page addr, then uses the result as a pointer to the LSB of a 16 bit address. */
-    IndexedIndirect,
-    /** Finds the desired 16 bit address via the given Zero Page addr. Adds Register Y to that address.
-     */
-    IndirectIndexed,
-}
 
 #[allow(dead_code)]
 pub struct Cpu {
@@ -57,44 +44,116 @@ impl Cpu {
         }
     }
 
-    fn load_program_to_memory(&mut self, program: &[u8]) {
+    pub fn load(&mut self, program: Vec<u8>) {
         for (ptr, byte) in program.iter().enumerate() {
             self.memory[ptr] = *byte;
         }
     }
 
-    /** Decodes and executes `op` */
-    fn dex(&mut self, op: u8) {
-        match op {
-            0xA9 => self.lda(self.memory[(self.pc) as usize]),
-            0x69 => self.adc(self.memory[self.pc as usize]),
-            _ => todo!(),
+    pub fn run(&mut self) {
+        loop {
+            match self.fetch_next_op() {
+                Some(op) => {
+                    self.increment_pc(None);
+                    if op.hexcode == 0x00 {
+                        break;
+                    }
+                    let increment_amount = self.dex(op);
+                    self.increment_pc(increment_amount);
+                }
+                None => {
+                    panic!(
+                        "Unknown opcode {} encountered at location {}!",
+                        self.memory[self.pc as usize], self.pc
+                    )
+                }
+            };
         }
     }
 
-    /** Fetch next opcode and increment PC */
-    fn fetch_next_op(&mut self) -> u8 {
-        let op = self.memory[self.pc as usize];
-        self.pc += 1;
-
-        op
+    /** Increment PC by `amount`, or by 1 if `amount` is `None`. */
+    fn increment_pc(&mut self, amount: Option<u16>) {
+        self.pc += amount.unwrap_or(1);
     }
 
-    pub fn run(&mut self, program: Vec<u8>) {
-        self.load_program_to_memory(&program);
-        loop {
-            let op = self.fetch_next_op();
-            if op == 0x00 {
-                break;
-            };
-            self.dex(op);
+    /** Fetch next opcode */
+    fn fetch_next_op(&self) -> Option<&'static OpCode> {
+        let op = self.memory[self.pc as usize];
+
+        OPCODES.get(&op)
+    }
+
+    /** Decodes and executes `op`. Returns an amount by which to
+       increment `PC`.
+    */
+    fn dex(&mut self, opcode: &OpCode) -> Option<u16> {
+        match opcode.instruction_name {
+            Instruction::ADC => self.adc(&opcode.address_mode),
+            Instruction::AND => todo!(),
+            Instruction::ASL => todo!(),
+            Instruction::BCC => todo!(),
+            Instruction::BCS => todo!(),
+            Instruction::BEQ => todo!(),
+            Instruction::BIT => todo!(),
+            Instruction::BMI => todo!(),
+            Instruction::BNE => todo!(),
+            Instruction::BPL => todo!(),
+            Instruction::BRK => todo!(),
+            Instruction::BVC => todo!(),
+            Instruction::BVS => todo!(),
+            Instruction::CLC => todo!(),
+            Instruction::CLD => todo!(),
+            Instruction::CLI => todo!(),
+            Instruction::CLV => todo!(),
+            Instruction::CMP => todo!(),
+            Instruction::CPX => todo!(),
+            Instruction::CPY => todo!(),
+            Instruction::DEC => todo!(),
+            Instruction::DEX => todo!(),
+            Instruction::DEY => todo!(),
+            Instruction::EOR => todo!(),
+            Instruction::INC => todo!(),
+            Instruction::INX => todo!(),
+            Instruction::INY => todo!(),
+            Instruction::JMP => todo!(),
+            Instruction::JSR => todo!(),
+            Instruction::LDA => self.lda(&opcode.address_mode),
+            Instruction::LDX => todo!(),
+            Instruction::LDY => todo!(),
+            Instruction::LSR => todo!(),
+            Instruction::NOP => todo!(),
+            Instruction::ORA => todo!(),
+            Instruction::PHA => todo!(),
+            Instruction::PHP => todo!(),
+            Instruction::PLA => todo!(),
+            Instruction::PLP => todo!(),
+            Instruction::ROL => todo!(),
+            Instruction::ROR => todo!(),
+            Instruction::RTI => todo!(),
+            Instruction::RTS => todo!(),
+            Instruction::SBC => todo!(),
+            Instruction::SEC => todo!(),
+            Instruction::SED => todo!(),
+            Instruction::SEI => todo!(),
+            Instruction::STA => todo!(),
+            Instruction::STX => todo!(),
+            Instruction::STY => todo!(),
+            Instruction::TAX => todo!(),
+            Instruction::TAY => todo!(),
+            Instruction::TSX => todo!(),
+            Instruction::TXA => todo!(),
+            Instruction::TXS => todo!(),
+            Instruction::TYA => todo!(),
         }
     }
 
     /** Loads a byte of memory into the accumulator
      * setting the zero and negative flags as appropriate. */
-    fn lda(&mut self, n: u8) {
-        self.regi_a = n;
+    fn lda(&mut self, mode: &AddressMode) -> Option<u16> {
+        let addr = self.get_address(mode);
+        let v = self.memory[addr as usize];
+
+        self.regi_a = v;
         if self.regi_a == 0 {
             self.regi_status |= 0b0000_0010;
         } else {
@@ -106,17 +165,20 @@ impl Cpu {
             self.regi_status &= 0b0111_1111;
         }
 
-        self.pc += 1;
+        None
     }
 
     /** Add the contents of a memory location to the
      * accumulator together with the carry bit.
      * If overflow occurs the carry bit is set,
      * this enables multiple byte addition to be performed. */
-    fn adc(&mut self, n: u8) {
+    fn adc(&mut self, mode: &AddressMode) -> Option<u16> {
+        let addr = self.get_address(mode);
+        let v = self.memory[addr as usize];
+
         let cin = self.regi_status & 1 == 1; // isolate lsb - carry flag
         let old_a = self.regi_a;
-        let (sum, cout) = self.regi_a.carrying_add(n, cin);
+        let (sum, cout) = self.regi_a.carrying_add(v, cin);
         self.regi_a = sum;
 
         // set carry flag if overflow from bit 7
@@ -167,13 +229,13 @@ impl Cpu {
         // Another way to consider this:
         // If result (unsigned) > 255
         // but result (signed) [-128, 127], then int overflow
-        if !(old_a ^ n) & (old_a ^ self.regi_a) & 0b1000_0000 != 0 {
+        if !(old_a ^ v) & (old_a ^ self.regi_a) & 0b1000_0000 != 0 {
             self.regi_status |= 0b0100_0000;
         } else {
             self.regi_status &= 0b1011_1111;
         }
 
-        self.pc += 1;
+        None
     }
 
     fn get_address(&mut self, mode: &AddressMode) -> u16 {
@@ -211,20 +273,20 @@ impl Cpu {
             // 16-bit absolute address plus Register X. Wrapping add
             // is performed to maintain bounds.
             AddressMode::AbsoluteX => {
-                let low_byte = self.memory[self.pc as usize];
-                let high_byte = self.memory[(self.pc + 1) as usize];
+                let low_byte = self.memory[self.pc as usize] as u16;
+                let high_byte = self.memory[(self.pc + 1) as usize] as u16;
 
-                let absolute_addr = ((high_byte << 8) | low_byte) as u16;
+                let absolute_addr = (high_byte << 8) | low_byte;
 
                 absolute_addr.wrapping_add(self.regi_x as u16)
             }
             // 16-bit absolute address plus Register Y. Wrapping add
             // is performed to maintain bounds.
             AddressMode::AbsoluteY => {
-                let low_byte = self.memory[self.pc as usize];
-                let high_byte = self.memory[(self.pc + 1) as usize];
+                let low_byte = self.memory[self.pc as usize] as u16;
+                let high_byte = self.memory[(self.pc + 1) as usize] as u16;
 
-                let absolute_addr = ((high_byte << 8) | low_byte) as u16;
+                let absolute_addr = (high_byte << 8) | low_byte;
 
                 absolute_addr.wrapping_add(self.regi_y as u16)
             }
@@ -268,13 +330,10 @@ impl Cpu {
                 let res_addr = (high << 8) | low;
                 res_addr.wrapping_add(self.regi_y as u16)
             }
+            AddressMode::None => 0u16,
         }
     }
 }
-
-// Loading program into memory is dumb because
-// It's just copying all that over, using it
-// directly makes more sense and is more efficient
 
 #[cfg(test)]
 mod test {
@@ -287,7 +346,8 @@ mod test {
         #[test]
         fn test_0xa9_lda_immediate_load_data() {
             let mut cpu = Cpu::new();
-            cpu.run(vec![0xa9, 0x05, 0x00]);
+            cpu.load(vec![0xa9, 0x05, 0x00]);
+            cpu.run();
             assert_eq!(cpu.regi_a, 0x05);
             assert!(cpu.regi_status & 0b0000_0010 == 0b00);
             assert!(cpu.regi_status & 0b1000_0000 == 0);
@@ -297,7 +357,8 @@ mod test {
         #[test]
         fn test_0xa9_lda_zero_flag() {
             let mut cpu = Cpu::new();
-            cpu.run(vec![0xa9, 0x00, 0x00]);
+            cpu.load(vec![0xa9, 0x00, 0x00]);
+            cpu.run();
             assert!(cpu.regi_status & 0b0000_0010 == 0b10);
         }
     }
@@ -309,7 +370,8 @@ mod test {
         #[test]
         fn test_0x69_adc_immediate() {
             let mut cpu = Cpu::new();
-            cpu.run(vec![0x69, 0x1a, 0x00]);
+            cpu.load(vec![0x69, 0x1a, 0x00]);
+            cpu.run();
             assert_eq!(cpu.regi_a, 0x1a)
         }
 
@@ -317,7 +379,8 @@ mod test {
         #[test]
         fn test_0x69_adc_carry_flag() {
             let mut cpu = Cpu::new();
-            cpu.run(vec![0xa9, 0x80, 0x69, 0x80, 0x00]);
+            cpu.load(vec![0xa9, 0x80, 0x69, 0x80, 0x00]);
+            cpu.run();
             assert!(cpu.regi_status & 1 == 1);
             println!("Register a: {}", cpu.regi_a);
         }
@@ -326,7 +389,8 @@ mod test {
         #[test]
         fn test_0x69_adc_zero_flag() {
             let mut cpu = Cpu::new();
-            cpu.run(vec![0x69, 0x00, 0x00]);
+            cpu.load(vec![0x69, 0x00, 0x00]);
+            cpu.run();
             assert!(cpu.regi_status & 0b0000_0010 == 0b10);
         }
 
@@ -334,7 +398,8 @@ mod test {
         #[test]
         fn test_0x69_adc_overflow_flag_signed_overflow() {
             let mut cpu = Cpu::new();
-            cpu.run(vec![0xa9, 0xff, 0x69, 0x80, 0x00]);
+            cpu.load(vec![0xa9, 0xff, 0x69, 0x80, 0x00]);
+            cpu.run();
             assert!(cpu.regi_status & 0b0100_0000 != 0);
         }
 
@@ -342,7 +407,8 @@ mod test {
         #[test]
         fn test_0x69_adc_overflow_flag_reg_overflow() {
             let mut cpu = Cpu::new();
-            cpu.run(vec![0xa9, 0xff, 0x69, 0x1, 0x00]);
+            cpu.load(vec![0xa9, 0xff, 0x69, 0x1, 0x00]);
+            cpu.run();
             assert!(cpu.regi_status & 0b0100_0000 == 0);
         }
 
@@ -350,7 +416,8 @@ mod test {
         #[test]
         fn test_0x69_adc_negative_flag_bound_result() {
             let mut cpu = Cpu::new();
-            cpu.run(vec![0xa9, 0xf5, 0x69, 0x2, 0x00]);
+            cpu.load(vec![0xa9, 0xf5, 0x69, 0x2, 0x00]);
+            cpu.run();
             assert!(cpu.regi_status & 0x80 != 0);
         }
 
@@ -358,12 +425,9 @@ mod test {
         #[test]
         fn test_0x69_adc_negative_flag_unbound_result() {
             let mut cpu = Cpu::new();
-            cpu.run(vec![0xa9, 0xff, 0x69, 0x1, 0x00]);
+            cpu.load(vec![0xa9, 0xff, 0x69, 0x1, 0x00]);
+            cpu.run();
             assert!(cpu.regi_status & 0x80 == 0);
         }
     }
 }
-
-// Pass in addressing mode
-// function itself will fetch data based on mode
-// e.g. adc(mode::immediate) => val = match mode { im = fetch_val_immediate }
