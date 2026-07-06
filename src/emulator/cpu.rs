@@ -14,7 +14,35 @@ use crate::emulator::opcodes::{AddressMode, Instruction, OPCODES, OpCode};
 ///  | +--------------- Overflow Flag
 ///  +----------------- Negative Flag
 ///
-///
+#[allow(
+    clippy::empty_line_after_doc_comments,
+    clippy::upper_case_acronyms,
+    unused
+)]
+pub enum FLAG {
+    Carry,
+    Zero,
+    Interrupt,
+    Decimal,
+    Break,
+    Overflow,
+    Negative,
+}
+
+impl FLAG {
+    pub fn flag(&self) -> u8 {
+        match self {
+            FLAG::Carry => 0b0000_0001,
+            FLAG::Zero => 0b0000_0010,
+            FLAG::Interrupt => 0b0000_0100,
+            FLAG::Decimal => 0b0000_1000,
+            FLAG::Break => 0b0001_0000,
+            FLAG::Overflow => 0b0100_0000,
+            FLAG::Negative => 0b1000_0000,
+        }
+    }
+}
+
 const MEMORY_SIZE: usize = 2048; // bytes of memory
 #[allow(unused)]
 const PROGRAM_STARTING_ADDR: usize = 0;
@@ -84,7 +112,7 @@ impl Cpu {
     }
 
     /** Decodes and executes `op`. Returns an amount by which to
-       increment `PC`.
+        increment `PC`.
     */
     fn dex(&mut self, opcode: &OpCode) -> Option<u16> {
         match opcode.instruction_name {
@@ -147,95 +175,80 @@ impl Cpu {
         }
     }
 
-    /** Loads a byte of memory into the accumulator
-     * setting the zero and negative flags as appropriate. */
-    fn lda(&mut self, mode: &AddressMode) -> Option<u16> {
-        let addr = self.get_address(mode);
-        let v = self.memory[addr as usize];
+    /** Add the contents of a memory location to the
+    accumulator together with the carry bit.
+    If overflow occurs the carry bit is set,
+    this enables multiple byte addition to be performed. */
+    fn adc(&mut self, mode: &AddressMode) -> Option<u16> {
+        let operand = self.read_memory(mode);
 
-        self.regi_a = v;
-        if self.regi_a == 0 {
-            self.regi_status |= 0b0000_0010;
-        } else {
-            self.regi_status &= 0b1111_1101;
-        }
-        if self.regi_a & 0b1000_0000 != 0 {
-            self.regi_status |= 0b1000_0000;
-        } else {
-            self.regi_status &= 0b0111_1111;
-        }
+        let cin = self.get_flag(FLAG::Carry);
+        let old_a = self.regi_a;
+        let (result, cout) = self.regi_a.carrying_add(operand, cin);
+        self.regi_a = result;
+
+        self.set_flag(FLAG::Carry, cout);
+        self.set_flag(FLAG::Zero, self.regi_a == 0);
+        self.set_flag(FLAG::Negative, result & 0x80 != 0);
+
+        // Signed int overflow occurs if:
+        // If result (as unsigned) > 255
+        // but result (as signed) not in [-128, 127], then int overflow
+
+        // Overflown = (Operand signs match) && (Operand signs differ from result sign)
+        // If operands have same sign (operand signs match, flip xor result to get True)
+        // If operands have same sign as result (old_a ^ result)
+        // If both conditions have occurred (LHS & RHS), MSB will be set.
+        let overflown = !(old_a ^ operand) & (old_a ^ result) & 0x80 != 0;
+        self.set_flag(FLAG::Overflow, overflown);
 
         None
     }
 
-    /** Add the contents of a memory location to the
-     * accumulator together with the carry bit.
-     * If overflow occurs the carry bit is set,
-     * this enables multiple byte addition to be performed. */
-    fn adc(&mut self, mode: &AddressMode) -> Option<u16> {
-        let addr = self.get_address(mode);
-        let v = self.memory[addr as usize];
+    /** Perform a logical and on accumulator with
+    contents of a byte of memory.
+     */
+    fn and(&mut self, mode: &AddressMode) -> Option<u16> {
+        let v = self.read_memory(mode);
+        self.regi_a &= v;
 
-        let cin = self.regi_status & 1 == 1; // isolate lsb - carry flag
-        let old_a = self.regi_a;
-        let (sum, cout) = self.regi_a.carrying_add(v, cin);
-        self.regi_a = sum;
+        self.set_flag(FLAG::Zero, self.regi_a == 0);
+        self.set_flag(FLAG::Negative, self.regi_a & 0x80 != 0);
+        None
+    }
 
-        // set carry flag if overflow from bit 7
-        // (i.e. carry out)
-        if cout {
-            self.regi_status |= 1;
+    /** Set or clear `flag` based on `result`. */
+    fn set_flag(&mut self, flag: FLAG, result: bool) {
+        self.regi_status = if result {
+            self.regi_status | flag.flag()
         } else {
-            self.regi_status &= 0b1111_1110
+            self.regi_status & !flag.flag()
         }
+    }
 
-        // set zero flag if A = 0
-        if self.regi_a == 0 {
-            self.regi_status |= 0b0000_0010;
-        } else {
-            self.regi_status &= 0b1111_1101;
-        }
+    /** Returns true if `flag` is set, else false. */
+    fn get_flag(&self, flag: FLAG) -> bool {
+        (self.regi_status & flag.flag()) != 0
+    }
 
-        // set negative flag if bit 7 of result is set
-        if sum & 0b1000_0000 != 0 {
-            self.regi_status |= 0b1000_0000;
-        } else {
-            self.regi_status &= 0b0111_1111;
-        }
+    /** Loads a byte of memory into the accumulator
+    setting the zero and negative flags as appropriate. */
+    fn lda(&mut self, mode: &AddressMode) -> Option<u16> {
+        let v = self.read_memory(mode);
 
-        // Lol. The hours of researching to understand this.
-        // The overflow bit should be set if the result of
-        // a math operation causes a signed integer overflow
-        // (invalid 2s complement result).
-
-        // This can be checked either by:
-        // - Comparing the operands' MSB with result MSB
-        //  - (If they have the same sign but differ from res)
-        // - Comparing bit 7 cin with bit 7 cout.
-
-        // If they match, the math between the lower bits &
-        // sign is consistent, no signed overflow occurred.
-        // If they differ, it means the sign bit
-        // is inconsistent with the math of the lower bits,
-        // and cannot be represented as intended.
-
-        // 1. if signs are the same. (negate in order to obtain a mask for step 3)
-        // 2. if signs (represented by a) match result.
-        // 3. Lhs & Rhs yields whether the signs match.
-        // 4. & w/ 128 to get MSB. If 1, there was overflow.
-        // e.g.:
-        // a == b -> 1 (operand signs / MSBs match)
-        // a != res -> 1 (operand signs / MSBs don't match result MSB)
-        // Another way to consider this:
-        // If result (unsigned) > 255
-        // but result (signed) [-128, 127], then int overflow
-        if !(old_a ^ v) & (old_a ^ self.regi_a) & 0b1000_0000 != 0 {
-            self.regi_status |= 0b0100_0000;
-        } else {
-            self.regi_status &= 0b1011_1111;
-        }
+        self.regi_a = v;
+        self.set_flag(FLAG::Zero, self.regi_a == 0);
+        self.set_flag(FLAG::Negative, self.regi_a & 0x80 != 0);
 
         None
+    }
+
+    /** Use addressing mode `mode` to find and read
+    contents of memory at a location.
+     */
+    fn read_memory(&mut self, mode: &AddressMode) -> u8 {
+        let addr = self.get_address(mode);
+        self.memory[addr as usize]
     }
 
     fn get_address(&mut self, mode: &AddressMode) -> u16 {
@@ -375,7 +388,7 @@ mod test {
             assert_eq!(cpu.regi_a, 0x1a)
         }
 
-        /** ADC - Carry flag set on overflow*/
+        /** ADC - Carry flag set on overflow */
         #[test]
         fn test_0x69_adc_carry_flag() {
             let mut cpu = Cpu::new();
