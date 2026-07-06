@@ -1,4 +1,5 @@
 use core::panic;
+use std::ops::{BitAnd, BitAndAssign, ShlAssign};
 
 use crate::emulator::opcodes::{AddressMode, Instruction, OPCODES, OpCode};
 
@@ -117,10 +118,11 @@ impl Cpu {
     fn dex(&mut self, opcode: &OpCode) -> Option<u16> {
         match opcode.instruction_name {
             Instruction::ADC => self.adc(&opcode.address_mode),
-            Instruction::AND => todo!(),
-            Instruction::ASL => todo!(),
-            Instruction::BCC => todo!(),
-            Instruction::BCS => todo!(),
+            Instruction::AND => self.and(&opcode.address_mode),
+            Instruction::ASL => self.asl(&opcode.address_mode),
+            Instruction::ASL_A => self.asl_acc(),
+            Instruction::BCC => self.bcc(&opcode.address_mode),
+            Instruction::BCS => self.bcs(&opcode.address_mode),
             Instruction::BEQ => todo!(),
             Instruction::BIT => todo!(),
             Instruction::BMI => todo!(),
@@ -209,11 +211,122 @@ impl Cpu {
     contents of a byte of memory.
      */
     fn and(&mut self, mode: &AddressMode) -> Option<u16> {
-        let v = self.read_memory(mode);
-        self.regi_a &= v;
+        let val = self.read_memory(mode);
+        self.regi_a &= val;
 
         self.set_flag(FLAG::Zero, self.regi_a == 0);
         self.set_flag(FLAG::Negative, self.regi_a & 0x80 != 0);
+        None
+    }
+
+    /** Shifts all bits at memory location one bit left.
+        Clears bit 0 and puts bit 7 in the carry flag.
+    */
+    fn asl(&mut self, mode: &AddressMode) -> Option<u16> {
+        let addr = self.get_address(mode);
+        let mut v = self.memory[addr as usize];
+
+        let msb = v & 0x80 != 0;
+        v.shl_assign(1);
+        v.bitand_assign(0b1111_1110);
+
+        self.memory[addr as usize] = v;
+        self.set_flag(FLAG::Carry, msb);
+
+        None
+    }
+
+    /** Shifts all bits in accumulator register
+        one bit left. Clears bit 0 and puts bit 7
+        in the carry flag.
+    */
+    fn asl_acc(&mut self) -> Option<u16> {
+        let msb = self.regi_a & 0x80 != 0;
+        self.regi_a.shl_assign(1);
+        self.regi_a.bitand_assign(0b1111_1110);
+
+        self.set_flag(FLAG::Carry, msb);
+
+        None
+    }
+
+    /** Add relative displacement to PC if carry flag is clear. */
+    fn bcc(&mut self, mode: &AddressMode) -> Option<u16> {
+        if !self.get_flag(FLAG::Carry) {
+            Some(self.get_address(mode))
+        } else {
+            None
+        }
+    }
+
+    /** Add relative displacement to PC if carry flag is set. */
+    fn bcs(&mut self, mode: &AddressMode) -> Option<u16> {
+        if self.get_flag(FLAG::Carry) {
+            Some(self.get_address(mode))
+        } else {
+            None
+        }
+    }
+
+    /** Add relative displacement to PC if zero flag is set. */
+    fn beq(&mut self, mode: &AddressMode) -> Option<u16> {
+        if self.get_flag(FLAG::Zero) {
+            Some(self.get_address(mode))
+        } else {
+            None
+        }
+    }
+
+    /** Test if one or more bits are set in a target memory location.
+        Sets Overflow and negative flags to target value's flags.
+        Sets Zero flag if the AND of A and target value is zero.
+    */
+    fn bit(&mut self, mode: &AddressMode) -> Option<u16> {
+        let val = self.read_memory(mode);
+        self.set_flag(FLAG::Zero, self.regi_a.bitand(val) == 0);
+
+        self.set_flag(FLAG::Overflow, val.bitand(FLAG::Overflow.flag()) != 0);
+        self.set_flag(FLAG::Negative, val.bitand(FLAG::Negative.flag()) != 0);
+        None
+    }
+
+    /** Add relative displacement to PC if negative flag is set. */
+    fn bmi(&mut self, mode: &AddressMode) -> Option<u16> {
+        if self.get_flag(FLAG::Negative) {
+            Some(self.get_address(mode))
+        } else {
+            None
+        }
+    }
+
+    /** Add relative displacement to PC if zero flag is clear. */
+    fn bne(&mut self, mode: &AddressMode) -> Option<u16> {
+        if !self.get_flag(FLAG::Zero) {
+            Some(self.get_address(mode))
+        } else {
+            None
+        }
+    }
+
+    /** Add relative displacement to PC if negative flag is clear. */
+    fn bpl(&mut self, mode: &AddressMode) -> Option<u16> {
+        if !self.get_flag(FLAG::Negative) {
+            Some(self.get_address(mode))
+        } else {
+            None
+        }
+    }
+
+    /** Loads a byte of memory into the accumulator
+        setting the zero and negative flags as appropriate.
+    */
+    fn lda(&mut self, mode: &AddressMode) -> Option<u16> {
+        let val = self.read_memory(mode);
+
+        self.regi_a = val;
+        self.set_flag(FLAG::Zero, self.regi_a == 0);
+        self.set_flag(FLAG::Negative, self.regi_a & 0x80 != 0);
+
         None
     }
 
@@ -229,18 +342,6 @@ impl Cpu {
     /** Returns true if `flag` is set, else false. */
     fn get_flag(&self, flag: FLAG) -> bool {
         (self.regi_status & flag.flag()) != 0
-    }
-
-    /** Loads a byte of memory into the accumulator
-    setting the zero and negative flags as appropriate. */
-    fn lda(&mut self, mode: &AddressMode) -> Option<u16> {
-        let v = self.read_memory(mode);
-
-        self.regi_a = v;
-        self.set_flag(FLAG::Zero, self.regi_a == 0);
-        self.set_flag(FLAG::Negative, self.regi_a & 0x80 != 0);
-
-        None
     }
 
     /** Use addressing mode `mode` to find and read
@@ -351,31 +452,6 @@ impl Cpu {
 #[cfg(test)]
 mod test {
     use super::*;
-
-    // ----------------- LDA Tests ----------------- //
-    mod lda_tests {
-        use super::*;
-        /** LDA - Immediate add to accumulator */
-        #[test]
-        fn test_0xa9_lda_immediate_load_data() {
-            let mut cpu = Cpu::new();
-            cpu.load(vec![0xa9, 0x05, 0x00]);
-            cpu.run();
-            assert_eq!(cpu.regi_a, 0x05);
-            assert!(cpu.regi_status & 0b0000_0010 == 0b00);
-            assert!(cpu.regi_status & 0b1000_0000 == 0);
-        }
-
-        /** LDA - Zero flag is set when A = 0 */
-        #[test]
-        fn test_0xa9_lda_zero_flag() {
-            let mut cpu = Cpu::new();
-            cpu.load(vec![0xa9, 0x00, 0x00]);
-            cpu.run();
-            assert!(cpu.regi_status & 0b0000_0010 == 0b10);
-        }
-    }
-
     // ----------------- ADC Tests ----------------- //
     mod adc_tests {
         use super::*;
@@ -443,4 +519,63 @@ mod test {
             assert!(cpu.regi_status & 0x80 == 0);
         }
     }
+
+    mod and_tests {}
+
+    mod asl_tests {}
+
+    mod bcc_tests {}
+
+    mod bcs_tests {}
+
+    mod beq_tests {}
+
+    mod bit_tests {}
+
+    mod bmi_tests {}
+
+    mod bne_tests {}
+
+    mod bpl_tests {}
+
+    // ----------------- LDA Tests ----------------- //
+    mod lda_tests {
+        use super::*;
+        /** LDA - Immediate add to accumulator */
+        #[test]
+        fn test_0xa9_lda_immediate_load_data() {
+            let mut cpu = Cpu::new();
+            cpu.load(vec![0xa9, 0x05, 0x00]);
+            cpu.run();
+            assert_eq!(cpu.regi_a, 0x05);
+            assert!(cpu.regi_status & 0b0000_0010 == 0b00);
+            assert!(cpu.regi_status & 0b1000_0000 == 0);
+        }
+
+        /** LDA - Zero flag is set when A = 0 */
+        #[test]
+        fn test_0xa9_lda_zero_flag() {
+            let mut cpu = Cpu::new();
+            cpu.load(vec![0xa9, 0x00, 0x00]);
+            cpu.run();
+            assert!(cpu.regi_status & 0b0000_0010 == 0b10);
+        }
+    }
+
+    // #[test]
+    // fn test_5_ops_working_together() {
+    //     let mut cpu = Cpu::new();
+    //     cpu.load(vec![0xa9, 0xc0, 0xaa, 0xe8, 0x00]);
+    //     cpu.run();
+    //     assert_eq!(cpu.regi_x, 0xc1)
+    // }
+
+    // #[test]
+    // fn test_inx_overflow() {
+    //     let mut cpu = Cpu::new();
+    //     cpu.regi_x = 0xff;
+    //     cpu.load(vec![0xe8, 0xe8, 0x00]);
+    //     cpu.run();
+    //     assert_eq!(cpu.regi_x, 1)
+    // }
 }
