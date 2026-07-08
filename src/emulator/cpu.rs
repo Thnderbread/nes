@@ -44,9 +44,8 @@ impl FLAG {
     }
 }
 
-const MEMORY_SIZE: usize = 2048; // bytes of memory
-#[allow(unused)]
-const PROGRAM_STARTING_ADDR: usize = 0;
+const MEMORY_SIZE: usize = 0xFFFF;
+const PRG_ROM_START_ADDR: usize = 0x8000;
 
 #[allow(dead_code)]
 pub struct Cpu {
@@ -74,9 +73,9 @@ impl Cpu {
     }
 
     pub fn load(&mut self, program: Vec<u8>) {
-        for (ptr, byte) in program.iter().enumerate() {
-            self.memory[ptr] = *byte;
-        }
+        let prg_end_idx = PRG_ROM_START_ADDR + program.len();
+        self.memory[PRG_ROM_START_ADDR..prg_end_idx].copy_from_slice(&program);
+        self.pc = PRG_ROM_START_ADDR as u16;
     }
 
     pub fn run(&mut self) {
@@ -91,9 +90,10 @@ impl Cpu {
                     self.increment_pc(increment_amount);
                 }
                 None => {
+                    let unknown_op = self.memory[self.pc as usize];
+                    let idx = self.pc;
                     panic!(
-                        "Unknown opcode {} encountered at location {}!",
-                        self.memory[self.pc as usize], self.pc
+                        "Unknown opcode '{unknown_op}' (hex: {unknown_op:x?}) encountered at index '{idx}' (hex: {idx:x})!"
                     )
                 }
             };
@@ -199,21 +199,24 @@ impl Cpu {
 
         // Overflown = (Operand signs match) && (Operand signs differ from result sign)
         // If operands have same sign (operand signs match, flip xor result to get True)
+        let operand_signs = !(old_a ^ operand);
         // If operands have same sign as result (old_a ^ result)
+        let operands_result_signs = operand_signs & (old_a ^ result);
         // If both conditions have occurred (LHS & RHS), MSB will be set.
-        let overflown = !(old_a ^ operand) & (old_a ^ result) & 0x80 != 0;
+        let overflown = operands_result_signs & (0x80) != 0;
         self.set_flag(FLAG::Overflow, overflown);
 
         None
     }
 
     /** Perform a logical and on accumulator with
-    contents of a byte of memory.
-     */
+        contents of a byte of memory. Sets zero flag if
+        register A is zero. Sets Negative flag if bit 7
+        is set.
+    */
     fn and(&mut self, mode: &AddressMode) -> Option<u16> {
         let val = self.read_memory(mode);
         self.regi_a &= val;
-
         self.set_flag(FLAG::Zero, self.regi_a == 0);
         self.set_flag(FLAG::Negative, self.regi_a & 0x80 != 0);
         None
@@ -501,7 +504,7 @@ mod test {
             assert!(cpu.regi_status & 0b0100_0000 == 0);
         }
 
-        /** ADC - Negative flag set when result [128, 255] */
+        /** ADC - Negative flag set when result between [128, 255] */
         #[test]
         fn test_0x69_adc_negative_flag_bound_result() {
             let mut cpu = Cpu::new();
@@ -520,22 +523,56 @@ mod test {
         }
     }
 
-    mod and_tests {}
+    // ----------------- AND Tests ----------------- //
+    mod and_tests {
+        use super::*;
 
+        /** AND - Immediate AND with memory location contents and accumulator. */
+        #[test]
+        fn test_0x29_and_immediate() {
+            let mut cpu = Cpu::new();
+            cpu.load(vec![0xa9, 0x22, 0x29, 0x12, 0x00]);
+            cpu.run();
+            assert_eq!(cpu.regi_a, 0x02);
+            assert!(!cpu.get_flag(FLAG::Zero));
+            assert!(!cpu.get_flag(FLAG::Negative));
+        }
+
+        /** AND - Zero Page AND with memory location contents and accumulator. */
+        #[test]
+        fn test_0x25_and_zero_page() {
+            let mut cpu = Cpu::new();
+            cpu.memory[0x04] = 0x12;
+            cpu.load(vec![0xa9, 0x22, 0x25, 0x04, 0x00]);
+            cpu.run();
+            assert_eq!(cpu.regi_a, 0x02);
+            assert!(!cpu.get_flag(FLAG::Zero));
+            assert!(!cpu.get_flag(FLAG::Negative));
+        }
+    }
+
+    // ----------------- ASL Tests ----------------- //
     mod asl_tests {}
 
+    // ----------------- BCC Tests ----------------- //
     mod bcc_tests {}
 
+    // ----------------- BCS Tests ----------------- //
     mod bcs_tests {}
 
+    // ----------------- BEQ Tests ----------------- //
     mod beq_tests {}
 
+    // ----------------- BIT Tests ----------------- //
     mod bit_tests {}
 
+    // ----------------- BMI Tests ----------------- //
     mod bmi_tests {}
 
+    // ----------------- BNE Tests ----------------- //
     mod bne_tests {}
 
+    // ----------------- BPL Tests ----------------- //
     mod bpl_tests {}
 
     // ----------------- LDA Tests ----------------- //
@@ -548,7 +585,7 @@ mod test {
             cpu.load(vec![0xa9, 0x05, 0x00]);
             cpu.run();
             assert_eq!(cpu.regi_a, 0x05);
-            assert!(cpu.regi_status & 0b0000_0010 == 0b00);
+            assert!(cpu.regi_status & 0b0000_0010 == 0);
             assert!(cpu.regi_status & 0b1000_0000 == 0);
         }
 

@@ -195,6 +195,7 @@ pub enum AddressMode {
     None,
 }
 
+/** 6502 Instruction mnemonics */
 #[allow(dead_code, clippy::upper_case_acronyms, nonstandard_style)]
 pub enum Instruction {
     ADC,
